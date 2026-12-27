@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>City Dental Care Clinic Lodhran</title>
 <link rel="manifest" href="./manifest.json">
-<meta name="theme-color" content="#00c4ff">
+<meta name="theme-color" content="#0e7490">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="City Dental">
@@ -1724,7 +1724,7 @@ function saveToDB(){
 
 // ========= PWA =========
 let deferredPrompt=null;
-if('serviceWorker' in navigator){
+if('serviceWorker' in navigator && location.protocol==='https:'){
   navigator.serviceWorker.register('./sw.js').catch(console.error);
 }
 window.addEventListener('beforeinstallprompt',e=>{
