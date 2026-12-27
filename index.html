@@ -639,7 +639,7 @@ body::after {
             <div class="fg"><label>Doctor</label><input type="text" id="v-doctor" placeholder="Dr. Junaid" value=""></div>
             <div class="fg"><label>Material Used</label><input type="text" id="v-material" placeholder="e.g. GIC, Composite, Metal"></div>
             <div class="fg"><label>Prescription / Medicine</label><input type="text" id="v-medicine" placeholder="Medicine prescribed"></div>
-            <div class="fg"><label>Total Amount (Rs)</label><input type="number" id="v-amount" placeholder="0" oninput="calcBalance()"></div>
+            <div class="fg"><label>Total Amount (Rs)</label><input type="number" id="v-amount" placeholder="0" oninput="calcBalance()"><div style="font-size:11px;color:var(--text3);margin-top:4px;">Purani due ki payment ho to Total Amount 0 rakhein, sirf Paid likhein.</div></div>
             <div class="fg"><label>Discount (Rs)</label><input type="number" id="v-discount" placeholder="0" oninput="calcBalance()"></div>
             <div class="fg"><label>Paid (Rs)</label><input type="number" id="v-paid" placeholder="0" oninput="calcBalance()"></div>
             <div class="fg"><label>Payment Method</label>
@@ -1180,7 +1180,7 @@ function openPatient(id){
   resetTabs();
   const today=new Date().toISOString().split('T')[0];
   document.getElementById('v-date').value=today;
-  
+  ['v-amount','v-discount','v-paid','v-balance'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
 }
 function closeModal(id){document.getElementById(id).classList.remove('open');}
 function resetTabs(){
@@ -1261,12 +1261,68 @@ function deletePatient(){
   refreshDashboard();renderPatientsList();
 }
 
+
+// ========= PAYMENT LEDGER =========
+// PAYMENT LEDGER START
+function moneyNum(v){const n=parseFloat(v);return isNaN(n)?0:n;}
+// Visits are stored newest-first. A later visit that repeats the exact
+// cumulative treatment total (same treatment) is a payment against the
+// old due, not a new charge -- this also repairs data saved before this fix.
+function effectiveVisits(patient){
+  const visits=(patient&&Array.isArray(patient.visits))?patient.visits:[];
+  const chronological=visits.map((v,i)=>({v,i})).sort((a,b)=>{
+    const da=a.v.date||'',db=b.v.date||'';
+    if(da!==db)return da<db?-1:1;
+    return b.i-a.i; // same date: older entry sits later in newest-first array
+  });
+  let cumulativeFee=0,cumulativePaid=0,cumulativeDiscount=0;
+  const chargeById={};
+  const runningById={};
+  chronological.forEach(({v})=>{
+    const amt=moneyNum(v.amount),disc=moneyNum(v.discount),paid=moneyNum(v.paid);
+    const dueBefore=Math.max(0,cumulativeFee-cumulativeDiscount-cumulativePaid);
+    let charge=amt;
+    if(cumulativeFee>0&&amt>0&&paid>0&&paid<amt&&(amt===cumulativeFee||amt===dueBefore)){
+      const sameTreatment=chronological.some(({v:other})=>other!==v&&other.treatment===v.treatment&&moneyNum(other.amount)>0);
+      if(sameTreatment)charge=0;
+    }
+    chargeById[v.id]=charge;
+    cumulativeFee+=charge;cumulativeDiscount+=disc;cumulativePaid+=paid;
+    runningById[v.id]=Math.max(0,cumulativeFee-cumulativeDiscount-cumulativePaid);
+  });
+  return {chargeById,runningById};
+}
+function patientTotals(patient){
+  const visits=(patient&&Array.isArray(patient.visits))?patient.visits:[];
+  const eff=effectiveVisits(patient);
+  let totalFee=0,discount=0,totalPaid=0;
+  visits.forEach(v=>{
+    totalFee+=eff.chargeById[v.id]||0;
+    discount+=moneyNum(v.discount);
+    totalPaid+=moneyNum(v.paid);
+  });
+  return {totalFee,discount,totalPaid,balance:Math.max(0,totalFee-discount-totalPaid)};
+}
+function monthlyCollected(allPatients,yearMonth){
+  let sum=0;
+  (allPatients||[]).forEach(p=>{(p.visits||[]).forEach(v=>{
+    if(v.date&&v.date.startsWith(yearMonth))sum+=moneyNum(v.paid);
+  });});
+  return sum;
+}
+// PAYMENT LEDGER END
+
 // ========= VISITS =========
 function calcBalance(){
   const amt=parseFloat(document.getElementById('v-amount').value)||0;
   const disc=parseFloat(document.getElementById('v-discount').value)||0;
   const paid=parseFloat(document.getElementById('v-paid').value)||0;
-  document.getElementById('v-balance').value=Math.max(0,amt-disc-paid);
+  const p=patients.find(x=>x.id===currentPatientId);
+  const t=p?patientTotals(p):{totalFee:0,balance:0};
+  // Re-entering the same total against an existing due = payment only.
+  const isPaymentOnly=t.balance>0&&amt>0&&paid>0&&paid<amt&&(amt===t.totalFee||amt===t.balance);
+  const charge=isPaymentOnly?0:amt;
+  document.getElementById('v-balance').value=Math.max(0,t.balance+charge-disc-paid);
 }
 function addVisit(){
   if(!currentPatientId){showAlert('modal-alert','error','Save patient profile first!');return;}
@@ -1274,19 +1330,23 @@ function addVisit(){
   if(!p)return;
   const treatment=document.getElementById('v-treatment').value;
   if(!treatment){alert('Please select treatment!');return;}
-  const amt=parseFloat(document.getElementById('v-amount').value)||0;
+  let amt=parseFloat(document.getElementById('v-amount').value)||0;
   const disc=parseFloat(document.getElementById('v-discount').value)||0;
   const paid=parseFloat(document.getElementById('v-paid').value)||0;
+  const before=patientTotals(p);
+  if(before.balance>0&&amt>0&&paid>0&&paid<amt&&(amt===before.totalFee||amt===before.balance)){
+    if(confirm('Ye Total Amount pehle wale total/due jaisa hai. Kya ye purani due ki payment hai, naya charge nahi?\n\nOK = sirf payment (due minus hoga)\nCancel = naya charge'))amt=0;
+  }
   const visit={
     id:Date.now().toString(),
-    date:document.getElementById('v-date').value,
+    date:document.getElementById('v-date').value||new Date().toISOString().split('T')[0],
     time:document.getElementById('v-time').value,
     treatment,tooth:document.getElementById('v-tooth').value,
     doctor:document.getElementById('v-doctor').value,
     material:document.getElementById('v-material').value,
     medicine:document.getElementById('v-medicine').value,
     amount:amt,discount:disc,paid,
-    balance:Math.max(0,amt-disc-paid),
+    balance:Math.max(0,before.balance+amt-disc-paid),
     paymethod:document.getElementById('v-paymethod').value,
     notes:document.getElementById('v-notes').value,
     status:document.getElementById('v-status').value,
@@ -1295,7 +1355,7 @@ function addVisit(){
   if(!p.visits)p.visits=[];
   p.visits.unshift(visit);
   if(visit.nextappt)p.nextvisit=visit.nextappt;
-  saveToDB();renderVisits();
+  saveToDB();renderVisits();renderPatientBilling();renderPatientsList();
   ['v-tooth','v-material','v-medicine','v-amount','v-discount','v-paid','v-balance','v-notes','v-nextappt'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('v-treatment').value='';
   showAlert('modal-alert','success','✅ Visit added!');
@@ -1305,7 +1365,13 @@ function renderVisits(){
   const p=patients.find(x=>x.id===currentPatientId);
   const c=document.getElementById('visits-list');
   if(!p||!p.visits||!p.visits.length){c.innerHTML='<div class="empty"><div>📋</div><p>No visits recorded yet</p></div>';return;}
+  const totals=patientTotals(p);const eff=effectiveVisits(p);
   c.innerHTML='<div class="section-title" style="margin-top:16px;">Visit History ('+(p.visits.length)+' visits)</div>'+
+    `<div class="visit-card"><div class="visit-body">
+      <div class="vf"><span>Total Fee</span><span>Rs ${totals.totalFee.toLocaleString()}</span></div>
+      <div class="vf"><span>Total Paid</span><span style="color:var(--green)">Rs ${totals.totalPaid.toLocaleString()}</span></div>
+      <div class="vf"><span>Balance Due</span><span style="color:var(--red)"><b>Rs ${totals.balance.toLocaleString()}</b></span></div>
+    </div></div>`+
     p.visits.map(v=>`
     <div class="visit-card">
       <div class="visit-header">
@@ -1321,10 +1387,10 @@ function renderVisits(){
         ${v.doctor?`<div class="vf"><span>Doctor</span><span>${v.doctor}</span></div>`:''}
         ${v.material?`<div class="vf"><span>Material</span><span>${v.material}</span></div>`:''}
         ${v.medicine?`<div class="vf"><span>Medicine</span><span>${v.medicine}</span></div>`:''}
-        <div class="vf"><span>Amount</span><span>Rs ${v.amount}</span></div>
+        <div class="vf"><span>Amount</span><span>${(eff.chargeById[v.id]||0)>0?'Rs '+(eff.chargeById[v.id]).toLocaleString():'Purani due payment'}</span></div>
         ${v.discount?`<div class="vf"><span>Discount</span><span style="color:var(--green)">-Rs ${v.discount}</span></div>`:''}
-        <div class="vf"><span>Paid</span><span style="color:var(--green)">Rs ${v.paid}</span></div>
-        <div class="vf"><span>Balance</span><span style="color:var(--red)">Rs ${v.balance||0}</span></div>
+        <div class="vf"><span>Paid</span><span style="color:var(--green)">Rs ${moneyNum(v.paid).toLocaleString()}</span></div>
+        <div class="vf"><span>Balance after visit</span><span style="color:var(--red)">Rs ${(eff.runningById[v.id]||0).toLocaleString()}</span></div>
         <div class="vf"><span>Payment</span><span>${v.paymethod||'Cash'}</span></div>
         ${v.notes?`<div class="vf" style="grid-column:1/-1"><span>Notes</span><span>${v.notes}</span></div>`:''}
         ${v.nextappt?`<div class="vf"><span>Next Appointment</span><span style="color:var(--accent)">${v.nextappt}</span></div>`:''}
@@ -1334,7 +1400,7 @@ function renderVisits(){
 function deleteVisit(vid){
   if(!confirm('Delete this visit record?'))return;
   const p=patients.find(x=>x.id===currentPatientId);
-  if(p){p.visits=p.visits.filter(v=>v.id!==vid);saveToDB();renderVisits();}
+  if(p){p.visits=p.visits.filter(v=>v.id!==vid);saveToDB();renderVisits();renderPatientBilling();refreshDashboard();renderPatientsList();}
 }
 
 // ========= TOOTH CHART =========
@@ -1436,10 +1502,11 @@ function renderPatientBilling(){
   const p=patients.find(x=>x.id===currentPatientId);
   const el=document.getElementById('billing-summary');
   if(!p||!p.visits||!p.visits.length){el.innerHTML='<div class="empty"><div>💰</div><p>No billing records</p></div>';return;}
-  let total=0,paid=0,disc=0;
+  const totals=patientTotals(p);const eff=effectiveVisits(p);
+  const total=totals.totalFee,paid=totals.totalPaid,disc=totals.discount;
   const rows=p.visits.map(v=>{
-    total+=v.amount;paid+=v.paid;disc+=v.discount||0;
-    return `<div class="bill-row"><span>${v.date} — ${v.treatment}</span><span>Rs ${v.amount}${v.discount?' (-'+v.discount+')':''} / Paid ${v.paid}</span></div>`;
+    const charge=eff.chargeById[v.id]||0;
+    return `<div class="bill-row"><span>${v.date||'—'} — ${v.treatment}</span><span>${charge>0?'Rs '+charge.toLocaleString():'Purani due payment'}${v.discount?' (-'+moneyNum(v.discount).toLocaleString()+')':''} / Paid ${moneyNum(v.paid).toLocaleString()}</span></div>`;
   }).join('');
   el.innerHTML=`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:16px;">
     ${rows}
@@ -1460,18 +1527,20 @@ function printReceipt(){
   if(printLogo && mainLogo) printLogo.src = mainLogo.src;
   const p=patients.find(x=>x.id===currentPatientId);
   if(!p)return;
-  let total=0,paid=0;
-  const rows=(p.visits||[]).map(v=>{total+=v.amount;paid+=v.paid;
-    return `<div class="r-row"><span>${v.treatment} (${v.date||'—'})</span><span>Rs ${v.amount}</span></div>`;
+  const totals=patientTotals(p);const eff=effectiveVisits(p);
+  const total=totals.totalFee,paid=totals.totalPaid;
+  const rows=(p.visits||[]).map(v=>{
+    const charge=eff.chargeById[v.id]||0;
+    return `<div class="r-row"><span>${v.treatment} (${v.date||'—'})${charge>0?'':' — payment'}</span><span>${charge>0?'Rs '+charge.toLocaleString():'Paid Rs '+moneyNum(v.paid).toLocaleString()}</span></div>`;
   }).join('');
   document.getElementById('r-name').textContent=p.name;
   document.getElementById('r-pid').textContent=p.pid||'—';
   document.getElementById('r-phone').textContent=p.phone||'—';
   document.getElementById('r-date').textContent='Date: '+new Date().toLocaleDateString();
   document.getElementById('r-visits-print').innerHTML=rows;
-  document.getElementById('r-total').textContent='Rs '+total;
-  document.getElementById('r-paid-print').textContent='Rs '+paid;
-  document.getElementById('r-balance').textContent='Rs '+Math.max(0,total-paid);
+  document.getElementById('r-total').textContent='Rs '+total.toLocaleString();
+  document.getElementById('r-paid-print').textContent='Rs '+paid.toLocaleString();
+  document.getElementById('r-balance').textContent='Rs '+totals.balance.toLocaleString();
   window.print();
 }
 
@@ -1533,10 +1602,10 @@ function refreshDashboard(){
   const todayAppts=appointments.filter(a=>a.date===today).length;
   const todayNew=patients.filter(p=>p.regdate===today).length;
   patients.forEach(p=>{
+    totalDue+=patientTotals(p).balance;
     (p.visits||[]).forEach(v=>{
-      if(v.date===today)todayIncome+=v.paid;
+      if(v.date===today)todayIncome+=moneyNum(v.paid);
       if(v.status==='In Progress')inProgress++;
-      totalDue+=v.balance||0;
     });
   });
   document.getElementById('s-appt').textContent=todayAppts;
@@ -1588,12 +1657,12 @@ function doSearch(){
   let results=patients;
   if(q)results=results.filter(p=>(p.name||'').toLowerCase().includes(q)||(p.phone||'').includes(q)||(p.pid||'').toLowerCase().includes(q));
   if(filter==='today')results=results.filter(p=>p.regdate===today);
-  if(filter==='due')results=results.filter(p=>(p.visits||[]).some(v=>(v.balance||0)>0));
+  if(filter==='due')results=results.filter(p=>patientTotals(p).balance>0);
   if(filter==='followup')results=results.filter(p=>(p.visits||[]).some(v=>v.status==='Follow-up Required'));
   const container=document.getElementById('patients-list');
   if(!results.length){container.innerHTML='<div class="empty"><div>🔍</div><p>No patients found</p></div>';return;}
   container.innerHTML=results.map(p=>{
-    const bal=(p.visits||[]).reduce((s,v)=>s+(v.balance||0),0);
+    const bal=patientTotals(p).balance;
     const visits=(p.visits||[]).length;
     return `<div class="patient-card" onclick="openPatient('${p.id}')">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;">
@@ -1622,8 +1691,8 @@ function sortPatients(by){
   if(by==='name')patients.sort((a,b)=>a.name.localeCompare(b.name));
   else if(by==='date')patients.sort((a,b)=>new Date(b.regdate||0)-new Date(a.regdate||0));
   else if(by==='due')patients.sort((a,b)=>{
-    const dueA=(a.visits||[]).reduce((s,v)=>s+(v.balance||0),0);
-    const dueB=(b.visits||[]).reduce((s,v)=>s+(v.balance||0),0);
+    const dueA=patientTotals(a).balance;
+    const dueB=patientTotals(b).balance;
     return dueB-dueA;
   });
   renderPatientsList();
@@ -1636,6 +1705,8 @@ function renderReports(){
   const todayStr=today.toISOString().split('T')[0];
   let total=0,paid=0,due=0,patientSet=new Set(),treatments=0,treatMap={};
   patients.forEach(p=>{
+    due+=patientTotals(p).balance;
+    const eff=effectiveVisits(p);
     let patientCounted=false;
     (p.visits||[]).forEach(v=>{
       let include=false;
@@ -1648,11 +1719,12 @@ function renderReports(){
         include=v.date&&v.date.startsWith(today.getFullYear());
       } else include=true;
       if(include){
-        total+=v.amount;paid+=v.paid;due+=v.balance||0;treatments++;
+        const charge=eff.chargeById[v.id]||0;
+        total+=charge;paid+=moneyNum(v.paid);treatments++;
         if(!patientCounted){patientSet.add(p.id);patientCounted=true;}
-        if(!treatMap[v.treatment])treatMap[v.treatment]={count:0,amount:0,paid:0,due:0};
-        treatMap[v.treatment].count++;treatMap[v.treatment].amount+=v.amount;
-        treatMap[v.treatment].paid+=v.paid;treatMap[v.treatment].due+=v.balance||0;
+        if(!treatMap[v.treatment])treatMap[v.treatment]={count:0,amount:0,paid:0,discount:0};
+        treatMap[v.treatment].count++;treatMap[v.treatment].amount+=charge;
+        treatMap[v.treatment].paid+=moneyNum(v.paid);treatMap[v.treatment].discount+=moneyNum(v.discount);
       }
     });
   });
@@ -1664,14 +1736,14 @@ function renderReports(){
   document.getElementById('r-avg').textContent=patientSet.size?Math.round(paid/patientSet.size).toLocaleString():'0';
   const tbody=document.getElementById('treatment-tbody');
   const rows=Object.entries(treatMap);
-  if(!rows.length){tbody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--text3);padding:16px;">No data</td></tr>';return;}
-  tbody.innerHTML=rows.sort((a,b)=>b[1].amount-a[1].amount).map(([t,d])=>
-    `<tr><td>${t}</td><td>${d.count}</td><td>Rs ${d.amount.toLocaleString()}</td><td style="color:var(--green)">Rs ${d.paid.toLocaleString()}</td><td style="color:var(--red)">Rs ${d.due.toLocaleString()}</td></tr>`
+  if(!rows.length){tbody.innerHTML='<tr><td colspan="5" style="text-align:center;color:var(--text3);padding:16px;">No data</td></tr>';}
+  if(rows.length)tbody.innerHTML=rows.sort((a,b)=>b[1].amount-a[1].amount).map(([t,d])=>
+    `<tr><td>${t}</td><td>${d.count}</td><td>Rs ${d.amount.toLocaleString()}</td><td style="color:var(--green)">Rs ${d.paid.toLocaleString()}</td><td style="color:var(--red)">Rs ${Math.max(0,d.amount-d.discount-d.paid).toLocaleString()}</td></tr>`
   ).join('');
   // Top patients
   const topTbody=document.getElementById('top-patients-tbody');
   const topPats=patients
-    .map(p=>({...p,totalDue:(p.visits||[]).reduce((s,v)=>s+(v.balance||0),0),totalAmount:(p.visits||[]).reduce((s,v)=>s+v.amount,0),totalPaid:(p.visits||[]).reduce((s,v)=>s+v.paid,0)}))
+    .map(p=>{const t=patientTotals(p);return {...p,totalDue:t.balance,totalAmount:t.totalFee,totalPaid:t.totalPaid};})
     .filter(p=>p.totalDue>0)
     .sort((a,b)=>b.totalDue-a.totalDue)
     .slice(0,10);
