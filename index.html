@@ -364,7 +364,7 @@ body::after {
     <div id="login-alert" class="alert error"></div>
     <button class="btn btn-primary" style="width:100%;justify-content:center;margin-bottom:8px;" onclick="doLogin()">Login →</button>
     <button id="voice-login-btn" class="btn btn-purple" style="width:100%;justify-content:center;" onclick="doVoiceLogin()">🎤 Voice Unlock</button>
-    <div id="voice-login-status" style="margin-top:10px;font-size:13px;color:var(--text2);">Tap mic and say: <b>"City Dental website open"</b></div>
+    <div id="voice-login-status" style="margin-top:10px;font-size:13px;color:var(--text2);">Mic dabaa kar bolain: <b>"Open"</b></div>
   </div>
 </div>
 
@@ -1039,7 +1039,7 @@ function normalizeVoiceText(t){
 }
 function isVoiceUnlockPhrase(spoken){
   const t=normalizeVoiceText(spoken);
-  if(t.includes('city') && t.includes('dental') && t.includes('open')) return true;
+  if(/\bopen\b/.test(t)) return true;
   const roles=['doctor','receptionist'];
   for(const role of roles){
     const stored=normalizeVoiceText(localStorage.getItem('voice_'+role)||'');
@@ -1056,7 +1056,7 @@ function doVoiceLogin(){
   if(!r){ setStatus('❌ Voice unlock is browser mein nahi chalega. Chrome browser use karein, ya PIN se login karein.'); return; }
   r.maxAlternatives=5;
   if(btn){btn.disabled=true;btn.textContent='🔴 Listening... bolain';}
-  setStatus('🔴 Sun raha hoon... bolain: <b>"City Dental website open"</b>');
+  setStatus('🔴 Sun raha hoon... bolain: <b>"Open"</b>');
   let finished=false;
   r.onresult=e=>{
     finished=true; resetBtn();
@@ -1069,7 +1069,7 @@ function doVoiceLogin(){
       document.getElementById('app').style.display='block';
       refreshDashboard();renderPatientsList();renderAppointments();
     } else {
-      setStatus('❌ Samajh nahi aaya: "'+spoken+'"<br>Dobara bolain: <b>"City Dental website open"</b> — ya PIN use karein.');
+      setStatus('❌ Samajh nahi aaya: "'+spoken+'"<br>Dobara bolain: <b>"Open"</b> — ya PIN use karein.');
       const la=document.getElementById('login-alert');
       la.textContent='❌ Voice not recognized. Try again or use PIN.'; la.classList.add('show');
     }
